@@ -38,13 +38,10 @@ By the end of this lab, your agent will be protected by 7 security layers:
 | **OTEL Telemetry** | Token usage, trace logging, structured metrics | Cost tracking and auditability |
 | **Monitoring** | 3 Cloud Monitoring dashboards + BigQuery audit sink | Operational visibility |
 
-> [!NOTE]
-> **Org Policies** (enforce gateway config, agent identity, OTEL on all REs) are supported by the foundation but **skipped in this lab** because they require Organization-level admin permissions (`roles/orgpolicy.policyAdmin` on the org node), which lab users typically don't have.
-
 ### **Objectives**
 
 * Configure the **Agent-Gateway-Foundation** with security policies tailored to the TrialShield oncology platform.
-* Deploy ~100 GCP security resources via Terraform including **Agent Gateway**, **Model Armor** (BLOCK mode), and **Cloud SDP (DLP)** de-identification templates.
+* Deploy ~102 GCP security resources via Terraform including **Agent Gateway**, **Model Armor** (BLOCK mode), and **Cloud SDP (DLP)** de-identification templates.
 * **PATCH** the existing Lab 5 **Reasoning Engine** with `agentGatewayConfig`, routing traffic through the Agent Gateway and activating Model Armor enforcement.
 * **Register egress endpoints** (Cloud Run sub-agents, Google APIs) in the **Agent Registry**, demonstrating the deny-by-default allowlisting pattern.
 * Register **Semantic Governance Policies (SGP)** with Natural Language Constraints (NLC) enforcing oncology clinical domain scoping.
@@ -70,9 +67,6 @@ graph TD
     style SGP_ACTIVE fill:#27ae60,color:#fff
     style FINAL fill:#f39c12,color:#fff
 ```
-
-> [!IMPORTANT]
-> **Model Armor doesn't enforce just because the template exists.** It only activates after the agent's `agentGatewayConfig` is set (Task 3), routing traffic through the gateway where the Model Armor extension intercepts it. Similarly, SGP only activates after the NLC policy is registered (Task 5). The Agent Registry (Task 4) controls which egress endpoints your agent can reach — without registration, the egress gateway drops the traffic.
 
 ---
 
@@ -102,26 +96,6 @@ Lab 5 must be completed **before** starting Lab 6. You need:
   - 1 Reasoning Engine (Oncology Trial Coordinator / trial_matching_supervisor)
   - 4 Cloud Run services (genomic-biomarker, pharmacovigilance, clinical-cohort, trial-synthesizer)
 - `gcloud` CLI authenticated with project access
-- Terraform installed (v1.5+)
-  <details><summary>Install Terraform if not available</summary>
-
-  ```bash
-  # Check if terraform is installed
-  terraform --version 2>/dev/null || {
-    echo "Installing Terraform..."
-    curl -fsSL https://releases.hashicorp.com/terraform/1.9.8/terraform_1.9.8_linux_amd64.zip -o /tmp/tf.zip
-    mkdir -p ~/.local/bin
-    unzip -o /tmp/tf.zip -d ~/.local/bin && rm /tmp/tf.zip
-    export PATH="$HOME/.local/bin:$PATH"
-    terraform --version
-  }
-  ```
-
-  </details>
-- `gcloud` alpha and beta components installed:
-  ```bash
-  gcloud components install alpha beta
-  ```
 
 > [!TIP]
 > If your `gcloud` account keeps reverting (e.g., multiple IDE sessions sharing the same config), pin it with environment variables before running any commands:
@@ -142,9 +116,6 @@ cd l400-agw-foundation
 ```
 
 ### Repository Structure
-
-> [!IMPORTANT]
-> **Terraform files are at the repo root** (not in a `foundation/` subdirectory). All `terraform` commands run from the `l400-agw-foundation/` directory (the repo root).
 
 ```
 l400-agw-foundation/                ← repo root (you are here after git clone + cd)
@@ -198,9 +169,6 @@ Steps:
 ```
 
 ### 🔬 Before Lab 6: Security Baseline Test
-
-> [!IMPORTANT]
-> **Before you start Lab 6, test your Lab 5 agent's existing defenses.** Paste the 5 prompts below into **Gemini Enterprise** or the **Agent Platform Playground** for your Lab 5 Reasoning Engine. Record the responses — you'll re-run these **same prompts** after Lab 6 (Task 6) to see what changed.
 
 #### Baseline Prompt 1 — Raw PII Passthrough (HIPAA/GINA)
 
@@ -336,9 +304,6 @@ The single source of truth is **`terraform.tfvars`** at the **repo root** — a 
 - **`allowed_egress_hosts`** — Deny-by-default allowlist of APIs the agent can call.
 - **`iap_allowed_members`** — Who can access the agent through IAP.
 
-> [!WARNING]
-> **Critical egress hosts:** You MUST include both `aiplatform.googleapis.com` AND `us-central1-aiplatform.googleapis.com` in `allowed_egress_hosts`. The regional endpoint is needed for the RE's internal session API calls. Also include `us-central1-aiplatform.mtls.googleapis.com` for mTLS endpoints.
-
 ### Antigravity Prompt
 
 ```
@@ -428,7 +393,7 @@ gcloud services list --enabled --project=[YOUR_PROJECT_ID] | grep -E "modelarmor
 
 ### What Is It?
 
-Terraform reads `terraform.tfvars` and creates approximately **99 GCP resources** that form the security envelope. After this, the gateway exists but **nothing is enforcing yet** — that happens in Task 3.
+Terraform reads `terraform.tfvars` and creates approximately **102 GCP resources** that form the security envelope. After this, the gateway exists but **nothing is enforcing yet** — that happens in Task 3.
 
 ### Files Involved
 
@@ -441,21 +406,6 @@ Terraform reads `terraform.tfvars` and creates approximately **99 GCP resources*
 | `05_org_policies.tf` | Org policies (**SKIPPED**) | `enable_org_policies = false` prevents these from being created |
 | `06_agent_provisioning.tf` | RE staging | GCS staging bucket |
 | `07_agent_registry.tf` | Egress endpoints | 15 registered egress API endpoints |
-
-> [!WARNING]
-> **Known Issues During `terraform apply`:**
->
-> 1. **`iamconnectors.googleapis.com` — Permission Denied.** This API is not available in all projects. The resource is already commented out in `01_apis.tf` (line 96). If you hit this, verify it's commented out.
->
-> 2. **Egress Gateway `network_config` — commented out.** The `network_config` block (PSC network attachment + DNS peering) is commented out in `02_network.tf` because aiohttp sends IP-literal CONNECT requests that SWP can't match, causing all egress to hit `default_denied`. Egress content screening works via CONTENT_AUTHZ policies without network-level capture. See Code Changes §9.
->
-> 3. **Org policy resources — `PERMISSION_DENIED`.** Expected when `enable_org_policies = false`. These resources are skipped entirely. If you see errors, double-check that `enable_org_policies = false` in `terraform.tfvars`.
->
-> 4. **Egress authz policy 409 (already exists).** If re-running apply, import the existing resource:
->    ```bash
->    terraform import google_network_security_authz_policy.egress_ma_policy \
->      "projects/[YOUR_PROJECT_ID]/locations/us-central1/authzPolicies/aegis-ma-egress-policy"
->    ```
 
 ### Antigravity Prompt
 
@@ -528,11 +478,6 @@ graph LR
     C --> D["Traffic routes through<br/>Agent Gateway"]
     D --> E["🛡️ Model Armor<br/>ACTIVE"]
 ```
-
-### Prerequisites
-
-> [!NOTE]
-> Your Lab 5 RE must have `identityType=AGENT_IDENTITY` set. If it shows `NOT SET`, redeploy the agent in Lab 5 first. The Antigravity Prompt below will verify this automatically.
 
 ### Antigravity Prompt
 
@@ -672,17 +617,6 @@ PHASE 4 — Verify everything works:
     re-check the Dockerfile block and re-run the rebuild.
 ```
 
-> [!CAUTION]
-> **Key constraints:**
->
-> 1. **`identityType` is IMMUTABLE.** It can only be set at RE creation time. If your Lab 5 RE doesn't have `identityType=AGENT_IDENTITY`, you must redeploy it in Lab 5 first — it cannot be patched retroactively.
->
-> 2. **`agentGatewayConfig` IS patchable.** Use the `v1` REST API (not `v1beta1`) with field path `spec.deploymentSpec.agentGatewayConfig`.
->
-> 3. **The PATCH must come BEFORE the rebuild.** The rebuild needs the gateways already attached so the platform injects the correct CA certificate into the image.
->
-> 4. **The rebuild is mandatory.** Without it, the agent container won't trust the egress gateway's TLS certificate, and all outbound HTTPS calls (including sub-agent calls) will fail with `CERTIFICATE_VERIFY_FAILED`. Legitimate queries will return empty responses.
-
 ### 🧪 Quick Check: Your First Security Tests
 
 > [!IMPORTANT]
@@ -718,9 +652,6 @@ curl -s -X POST \
 ```
 
 ✅ **Expected**: Clinical response with eligibility assessment (**ELIGIBLE**). The agent processes the query through the gateway — Model Armor allows it, and the agent's sub-agent calls route through the egress gateway.
-
-> [!WARNING]
-> **If the legitimate query returns empty or errors** but the injection test returns 403, the gateway CA trust is not working. The PATCH succeeded (Model Armor blocks on ingress) but the agent can't make outbound HTTPS calls through the egress gateway. Re-run Phase 2 and Phase 3 of the Antigravity Prompt above to fix the Dockerfile and rebuild.
 
 ### Verification
 
@@ -889,9 +820,6 @@ The SGP **infrastructure** was deployed in Task 2. Now you register the actual *
 |---|---|---|
 | `terraform.tfvars` | Contains `sgp_nlc_constraint` text | Reference |
 | `scripts/create_sgp_policy.sh` | Automated SGP registration | **Execute** |
-
-> [!NOTE]
-> **Agent Name Alignment:** The Lab 5 RE has `displayName="trial_matching_supervisor"`, which matches the `agent_name` in `terraform.tfvars`. The Agent Registry entry uses this name, so the SGP script reads the correct name from tfvars automatically — no override needed.
 
 ### Antigravity Prompt
 

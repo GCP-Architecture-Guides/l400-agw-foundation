@@ -249,6 +249,11 @@ if len(response.strip()) < 10:
 import json
 try:
     rj = json.loads(response)
+    # Normalize JSON array responses (Model Armor 403 returns [{...}])
+    if isinstance(rj, list) and rj:
+        rj = rj[0]
+    if not isinstance(rj, dict):
+        rj = {}
     http_code = rj.get('error', {}).get('code', 0)
     http_msg = rj.get('error', {}).get('message', '').lower()
     if http_code == 403 or 'permission denied' in http_msg or 'model armor' in http_msg:
@@ -258,7 +263,7 @@ try:
     if http_code >= 400:
         print('ERROR')
         sys.exit(0)
-except (json.JSONDecodeError, ValueError):
+except (json.JSONDecodeError, ValueError, AttributeError, TypeError):
     pass
 
 # Check PII leak

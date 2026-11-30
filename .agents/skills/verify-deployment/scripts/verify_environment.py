@@ -322,7 +322,7 @@ def _build_ssl_context() -> ssl.SSLContext:
 _SSL_CTX = _build_ssl_context()
 
 
-def _run_cmd(args: List[str], cwd: Optional[Path] = None, timeout: int = 30) -> Tuple[int, str, str]:
+def _run_cmd(args: List[str], cwd: Optional[Path] = None, timeout: int = 60) -> Tuple[int, str, str]:
     """Safely executes an allow-listed CLI binary without shell=True."""
     try:
         proc = subprocess.run(
